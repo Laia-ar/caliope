@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,7 +9,6 @@ import { Label } from "@/components/ui/label"
 import { buildBackendUrl } from "@/lib/backend"
 
 export default function RegisterPage() {
-  const router = useRouter()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [passwordConfirmation, setPasswordConfirmation] = useState("")
@@ -20,6 +18,8 @@ export default function RegisterPage() {
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState("")
+  const [registered, setRegistered] = useState(false)
+  const [verificationSent, setVerificationSent] = useState(false)
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -63,7 +63,8 @@ export default function RegisterPage() {
         return
       }
 
-      router.push("/welcome")
+      setVerificationSent(data?.verification_sent !== false)
+      setRegistered(true)
     } catch {
       setError("Error de conexión. Probá de nuevo.")
     } finally {
@@ -71,12 +72,41 @@ export default function RegisterPage() {
     }
   }
 
+  if (registered) {
+    return (
+      <div className="min-h-screen animated-gradient flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-xl">
+          <h1 className="text-3xl font-semibold text-gray-900">Confirmá tu email</h1>
+          <p className="mt-4 text-gray-700">
+            {verificationSent
+              ? `Te enviamos un enlace de confirmación a ${email.trim()}. Revisá tu bandeja de entrada y el spam.`
+              : "Tu cuenta quedó creada, pero no pudimos enviar el email de confirmación. Podés solicitar uno nuevo."}
+          </p>
+          <p className="mt-3 text-sm text-gray-500">El enlace es válido por 24 horas.</p>
+          <Link href="/resend-verification" className="mt-6 inline-block w-full">
+            <Button variant="outline" className="w-full">
+              Reenviar confirmación
+            </Button>
+          </Link>
+          <Link
+            href="/auth"
+            className="mt-6 inline-block text-sm text-gray-600 underline hover:text-gray-900"
+          >
+            Volver al inicio de sesión
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-screen animated-gradient flex items-center justify-center p-4 py-10">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8">
         <div className="mb-6 text-center">
           <h1 className="text-3xl font-semibold text-gray-900">Creá tu cuenta</h1>
-          <p className="mt-2 text-sm text-gray-600">Registrate para empezar a usar Calíope.</p>
+          <p className="mt-2 text-sm text-gray-600">
+            Registrate y probá Calíope gratis por 15 días.
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">

@@ -29,6 +29,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState("")
+  const [showResendVerification, setShowResendVerification] = useState(false)
   const [showCodeInput, setShowCodeInput] = useState(false)
   const [inviteCode, setInviteCode] = useState("")
   const [isCheckingCode, setIsCheckingCode] = useState(false)
@@ -72,6 +73,7 @@ export default function LoginPage() {
     e.preventDefault()
     setIsLoading(true)
     setError("")
+    setShowResendVerification(false)
 
     try {
       const response = await fetch("/api/local-login", {
@@ -87,6 +89,7 @@ export default function LoginPage() {
 
       if (!response.ok) {
         setError(typeof data?.error === "string" ? data.error : "Credenciales inválidas")
+        setShowResendVerification(data?.code === "email_not_verified")
         return
       }
 
@@ -204,6 +207,16 @@ export default function LoginPage() {
 
           {/* Error Message */}
           {error && <div className="text-red-600 text-sm text-center">{error}</div>}
+          {showResendVerification && (
+            <div className="text-center">
+              <Link
+                href="/resend-verification"
+                className="text-sm text-[#1862A2] underline hover:text-[#124d82]"
+              >
+                Reenviar email de confirmación
+              </Link>
+            </div>
+          )}
 
           {/* Login Button */}
           <Button

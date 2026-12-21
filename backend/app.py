@@ -15,13 +15,14 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from html import escape
 from pathlib import Path
 from dotenv import load_dotenv
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from extensions import db
-from models import init_db, User, Document, CustomPrompt, InvitationLink, InvitationCode, InvitationCodeUse, PasswordResetToken
+from models import init_db, User, Document, CustomPrompt, InvitationLink, InvitationCode, InvitationCodeUse, PasswordResetToken, EmailVerificationToken
 from authlib.integrations.flask_client import OAuth
 from urllib.parse import urljoin, urlparse
 
@@ -462,11 +463,14 @@ def authorize():
             user = User(
                 google_id=google_id,
                 email=email,
-                name=name
+                name=name,
+                email_verified_at=datetime.utcnow()
             )
             db.session.add(user)
             db.session.commit()
-        
+        elif not user.email_verified_at:
+            user.email_verified_at = datetime.utcnow()
+
         db.session.commit()
         login_user(user)
 
@@ -549,6 +553,100 @@ def check_auth():
     else:
         return jsonify({'message': 'Not authenticated'}), 401
 
+_VERIFICATION_TOKEN_TTL = timedelta(hours=24)
+_VERIFICATION_MAX_PER_EMAIL_PER_HOUR = 3
+RESEND_VERIFICATION_RESPONSE = 'Si existe una cuenta pendiente con ese email, te enviamos un nuevo enlace de confirmación.'
+
+
+def _send_email_verification(user):
+    now = datetime.utcnow()
+    EmailVerificationToken.query.filter(
+        EmailVerificationToken.user_id == user.id,
+        EmailVerificationToken.used_at.is_(None),
+    ).update({'used_at': now})
+
+    token = secrets.token_urlsafe(32)
+    record = EmailVerificationToken(
+        user_id=user.id,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        expires_at=now + _VERIFICATION_TOKEN_TTL,
+    )
+    db.session.add(record)
+    db.session.commit()
+
+    frontend_url = os.getenv('FRONTEND_URL', '')
+    verification_url = f"{frontend_url.rstrip('/')}/verify-email/{token}"
+    text_body = (
+        f"Hola {user.name},\n\n"
+        "Gracias por crear tu cuenta de Calíope. Confirmá tu email para empezar a usar Calíope:\n\n"
+        f"{verification_url}\n\n"
+        "El enlace es válido por 24 horas y se puede usar una sola vez.\n\n"
+        "Si no creaste esta cuenta, ignorá este email.\n\n"
+        "— Equipo Calíope"
+    )
+    html_body = (
+        f"<p>Hola {escape(user.name)},</p>"
+        "<p>Gracias por crear tu cuenta de Calíope. Confirmá tu email para empezar a usar Calíope:</p>"
+        f'<p><a href="{verification_url}">Confirmar mi email</a></p>'
+        "<p>El enlace es válido por 24 horas y se puede usar una sola vez.</p>"
+        "<p>Si no creaste esta cuenta, ignorá este email.</p>"
+        "<p>— Equipo Calíope</p>"
+    )
+
+    try:
+        return _send_email(user.email, 'Confirmá tu email para usar Calíope', text_body, html_body)
+    except Exception as error:
+        app.logger.error(f"[Email Verification] Error enviando email a user_id={user.id}: {error}")
+        return False
+
+
+@app.route('/api/verify-email/<token>', methods=['POST'])
+def verify_email(token):
+    if _is_rate_limited(f"verify:{request.remote_addr or 'unknown'}"):
+        return jsonify({'error': 'Demasiados intentos. Esperá un minuto y probá de nuevo.'}), 429
+
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    record = EmailVerificationToken.query.filter_by(token_hash=token_hash).first()
+
+    if not record or record.used_at is not None:
+        return jsonify({'error': 'Este enlace ya fue utilizado o es inválido.'}), 410
+    if datetime.utcnow() > record.expires_at:
+        return jsonify({'error': 'Este enlace expiró. Pedí uno nuevo.'}), 410
+
+    now = datetime.utcnow()
+    record.used_at = now
+    if record.user.email_verified_at is None:
+        record.user.email_verified_at = now
+    db.session.commit()
+
+    return jsonify({'message': 'Email confirmado. Ya podés iniciar sesión.'})
+
+
+@app.route('/api/resend-verification', methods=['POST'])
+def resend_verification():
+    if _is_rate_limited(f"resend:{request.remote_addr or 'unknown'}"):
+        return jsonify({'error': 'Demasiados intentos. Esperá un minuto y probá de nuevo.'}), 429
+
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    if not email:
+        return jsonify({'error': 'Ingresá tu email.'}), 400
+
+    user = User.query.filter(db.func.lower(User.email) == email).first()
+    if not user or not user.password_hash or user.email_verified_at is not None:
+        return jsonify({'message': RESEND_VERIFICATION_RESPONSE})
+
+    recent = EmailVerificationToken.query.filter(
+        EmailVerificationToken.user_id == user.id,
+        EmailVerificationToken.created_at > datetime.utcnow() - timedelta(hours=1),
+    ).count()
+    if recent >= _VERIFICATION_MAX_PER_EMAIL_PER_HOUR:
+        return jsonify({'message': RESEND_VERIFICATION_RESPONSE})
+
+    _send_email_verification(user)
+    return jsonify({'message': RESEND_VERIFICATION_RESPONSE})
+
+
 @app.route('/api/register', methods=['POST'])
 def register():
     if _is_rate_limited(f"register:{request.remote_addr or 'unknown'}"):
@@ -587,6 +685,7 @@ def register():
         wants_caliope_news=data.get('wants_caliope_news') is True,
         wants_laia_news=data.get('wants_laia_news') is True,
         terms_accepted_at=datetime.utcnow(),
+        trial_expires_at=_trial_expiry_utc(15),
         is_disabled=False,
     )
     user.set_password(password)
@@ -598,15 +697,13 @@ def register():
         db.session.rollback()
         return jsonify({'error': 'Ya existe una cuenta con ese email.'}), 409
 
-    login_user(user)
-    return jsonify({
-        'message': 'Cuenta creada exitosamente.',
-        'user': {
-            'id': user.id,
-            'email': user.email,
-            'name': user.name,
-        }
-    }), 201
+    verification_sent = _send_email_verification(user)
+    message = (
+        'Cuenta creada. Revisá tu email para confirmarla.'
+        if verification_sent
+        else 'Cuenta creada, pero no pudimos enviar el email de confirmación. Podés solicitar uno nuevo.'
+    )
+    return jsonify({'message': message, 'verification_sent': verification_sent}), 201
 
 
 @app.route('/api/local-login', methods=['POST'])
@@ -654,13 +751,16 @@ def local_login():
             # Update existing user credentials
             user.name = user_data['name']
             user.set_password(user_data['password'])
+            if not user.email_verified_at:
+                user.email_verified_at = datetime.utcnow()
             db.session.commit()
         else:
             try:
                 user = User(
                     username=user_data['username'],
                     email=user_data['email'],
-                    name=user_data['name']
+                    name=user_data['name'],
+                    email_verified_at=datetime.utcnow()
                 )
                 user.set_password(user_data['password'])
                 db.session.add(user)
@@ -677,8 +777,13 @@ def local_login():
         if not user or not user.password_hash or not user.check_password(password):
             return jsonify({'error': 'Invalid credentials'}), 401
 
-    # Trial / disabled checks (never apply to the env admin)
+    # Verification / trial / disabled checks (never apply to the env admin)
     if not is_admin_user(user):
+        if user.password_hash and user.email_verified_at is None:
+            return jsonify({
+                'error': 'Confirmá tu email antes de iniciar sesión.',
+                'code': 'email_not_verified'
+            }), 403
         if user.is_disabled:
             return jsonify({'error': 'Cuenta deshabilitada. Escribinos a hola@laia.ar para seguir probando y charlando. :)'}), 403
         if user.trial_expires_at and datetime.utcnow() > user.trial_expires_at:
@@ -768,6 +873,7 @@ def admin_update_user_features(user_id):
         if days <= 0 or days > 365:
             return jsonify({'error': 'trial_extension_days debe estar entre 1 y 365.'}), 400
         user.trial_expires_at = _trial_expiry_utc(days)
+        user.trial_reminder_sent_at = None
         user.is_disabled = False
 
     db.session.commit()
@@ -1334,8 +1440,15 @@ def register_with_invitation(token):
         link.used_at = datetime.utcnow()
         db.session.commit()
 
+        verification_sent = _send_email_verification(user)
+        message = (
+            'Cuenta creada. Revisá tu email para confirmarla.'
+            if verification_sent
+            else 'Cuenta creada, pero no pudimos enviar el email de confirmación. Podés solicitar uno nuevo.'
+        )
         return jsonify({
-            'message': 'Cuenta creada exitosamente. Iniciá sesión para comenzar.',
+            'message': message,
+            'verification_sent': verification_sent,
             'user_id': user.id
         }), 201
     except IntegrityError:
@@ -1485,8 +1598,15 @@ def register_with_invitation_code(code):
         db.session.add(InvitationCodeUse(code_id=code_obj.id, user_id=user.id))
         db.session.commit()
 
+        verification_sent = _send_email_verification(user)
+        message = (
+            'Cuenta creada. Revisá tu email para confirmarla.'
+            if verification_sent
+            else 'Cuenta creada, pero no pudimos enviar el email de confirmación. Podés solicitar uno nuevo.'
+        )
         return jsonify({
-            'message': 'Cuenta creada exitosamente. Iniciá sesión para comenzar.',
+            'message': message,
+            'verification_sent': verification_sent,
             'user_id': user.id
         }), 201
     except IntegrityError:

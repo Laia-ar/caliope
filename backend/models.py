@@ -20,6 +20,8 @@ class User(db.Model, UserMixin):
     wants_caliope_news = db.Column(db.Boolean, nullable=False, default=False)
     wants_laia_news = db.Column(db.Boolean, nullable=False, default=False)
     terms_accepted_at = db.Column(db.DateTime, nullable=True)
+    email_verified_at = db.Column(db.DateTime, nullable=True)
+    trial_reminder_sent_at = db.Column(db.DateTime, nullable=True)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -69,6 +71,19 @@ class InvitationCodeUse(db.Model):
     used_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     user = db.relationship('User', foreign_keys=[user_id])
+
+class EmailVerificationToken(db.Model):
+    __tablename__ = 'email_verification_tokens'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship('User', foreign_keys=[user_id])
+
 
 class PasswordResetToken(db.Model):
     __tablename__ = 'password_reset_tokens'

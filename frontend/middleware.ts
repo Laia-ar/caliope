@@ -14,6 +14,8 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/forgot-password") ||
     pathname.startsWith("/reset-password") ||
     pathname.startsWith("/register") ||
+    pathname.startsWith("/verify-email") ||
+    pathname.startsWith("/resend-verification") ||
     pathname.startsWith("/terminos") ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
@@ -35,5 +37,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|auth|login|join|invite|forgot-password|reset-password|register|terminos|fonts).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|auth|login|join|invite|forgot-password|reset-password|register|verify-email|resend-verification|terminos|fonts).*)"],
 }

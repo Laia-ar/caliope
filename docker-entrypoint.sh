@@ -8,6 +8,9 @@ cleanup() {
   if [ -n "${FRONTEND_PID:-}" ]; then
     kill "$FRONTEND_PID" 2>/dev/null || true
   fi
+  if [ -n "${TRIAL_REMINDER_PID:-}" ]; then
+    kill "$TRIAL_REMINDER_PID" 2>/dev/null || true
+  fi
 }
 
 trap cleanup INT TERM EXIT
@@ -58,10 +61,16 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
 done
 
+cd /app/backend
+echo "[Entrypoint] Starting trial reminder worker..."
+/app/.venv/bin/python trial_reminders.py > /tmp/trial-reminders.log 2>&1 &
+TRIAL_REMINDER_PID=$!
+echo "[Entrypoint] Trial reminder PID: $TRIAL_REMINDER_PID"
+
 cd /app/frontend
 echo "[Entrypoint] Starting frontend on port 3000..."
 npm run start &
 FRONTEND_PID=$!
 echo "[Entrypoint] Frontend PID: $FRONTEND_PID"
 
-wait "$BACKEND_PID" "$FRONTEND_PID"
+wait "$BACKEND_PID" "$FRONTEND_PID" "$TRIAL_REMINDER_PID"
