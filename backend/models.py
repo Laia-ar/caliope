@@ -17,6 +17,9 @@ class User(db.Model, UserMixin):
     trial_expires_at = db.Column(db.DateTime, nullable=True)
     is_disabled = db.Column(db.Boolean, default=False)
     is_admin = db.Column(db.Boolean, default=False)
+    wants_caliope_news = db.Column(db.Boolean, nullable=False, default=False)
+    wants_laia_news = db.Column(db.Boolean, nullable=False, default=False)
+    terms_accepted_at = db.Column(db.DateTime, nullable=True)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)

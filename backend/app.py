@@ -549,6 +549,66 @@ def check_auth():
     else:
         return jsonify({'message': 'Not authenticated'}), 401
 
+@app.route('/api/register', methods=['POST'])
+def register():
+    if _is_rate_limited(f"register:{request.remote_addr or 'unknown'}"):
+        return jsonify({'error': 'Demasiados intentos. Esperá un minuto y probá de nuevo.'}), 429
+
+    data = request.get_json(silent=True) or {}
+    email_value = data.get('email')
+    password = data.get('password')
+    password_confirmation = data.get('password_confirmation')
+
+    if not all(isinstance(value, str) for value in (email_value, password, password_confirmation)):
+        return jsonify({'error': 'El email, la contraseña y su confirmación son obligatorios.'}), 400
+
+    email = email_value.strip().lower()
+    if not email or not password or not password_confirmation:
+        return jsonify({'error': 'El email, la contraseña y su confirmación son obligatorios.'}), 400
+
+    if len(email) > 100 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
+        return jsonify({'error': 'Ingresá un email válido.'}), 400
+
+    if len(password) < 6:
+        return jsonify({'error': 'La contraseña debe tener al menos 6 caracteres.'}), 400
+
+    if password != password_confirmation:
+        return jsonify({'error': 'Las contraseñas no coinciden.'}), 400
+
+    if data.get('terms_accepted') is not True:
+        return jsonify({'error': 'Tenés que aceptar los términos de uso y condiciones.'}), 400
+
+    if User.query.filter(db.func.lower(User.email) == email).first():
+        return jsonify({'error': 'Ya existe una cuenta con ese email.'}), 409
+
+    user = User(
+        email=email,
+        name=email.split('@', 1)[0],
+        wants_caliope_news=data.get('wants_caliope_news') is True,
+        wants_laia_news=data.get('wants_laia_news') is True,
+        terms_accepted_at=datetime.utcnow(),
+        is_disabled=False,
+    )
+    user.set_password(password)
+
+    try:
+        db.session.add(user)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'Ya existe una cuenta con ese email.'}), 409
+
+    login_user(user)
+    return jsonify({
+        'message': 'Cuenta creada exitosamente.',
+        'user': {
+            'id': user.id,
+            'email': user.email,
+            'name': user.name,
+        }
+    }), 201
+
+
 @app.route('/api/local-login', methods=['POST'])
 def local_login():
     data = request.get_json()
@@ -612,7 +672,7 @@ def local_login():
     else:
         # Third: Check database directly (users created via invitations)
         user = User.query.filter(
-            (User.username == username) | (User.email == username)
+            (User.username == username) | (db.func.lower(User.email) == username.lower())
         ).first()
         if not user or not user.password_hash or not user.check_password(password):
             return jsonify({'error': 'Invalid credentials'}), 401

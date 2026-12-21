@@ -4,6 +4,7 @@ import type React from "react"
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Eye, EyeOff } from "lucide-react"
@@ -214,6 +215,13 @@ export default function LoginPage() {
             {isLoading ? "Accediendo..." : "Acceder"}
           </Button>
         </form>
+
+        <p className="mt-6 text-center text-sm text-gray-600">
+          ¿No tenés cuenta?{" "}
+          <Link href="/register" className="text-[#1862A2] underline hover:text-[#124d82]">
+            Creá una cuenta
+          </Link>
+        </p>
 
         {/* Invitation Code */}
         <div className="text-center mt-6">
