@@ -19,7 +19,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/terminos") ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
-    pathname === "/favicon.ico" ||
+    pathname.startsWith("/favicon") ||
     pathname.startsWith("/fonts")
   ) {
     return NextResponse.next()
@@ -37,5 +37,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|auth|login|join|invite|forgot-password|reset-password|register|verify-email|resend-verification|terminos|fonts).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon|auth|login|join|invite|forgot-password|reset-password|register|verify-email|resend-verification|terminos|fonts).*)"],
 }
